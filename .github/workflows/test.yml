@@ -19,3 +19,18 @@ jobs:
       - name: test
         working-directory: private
         run: python3 ../test.py 2>/dev/null
+      - name: envoi prive
+        env:
+          MEGA_MAIL: ${{ secrets.MEGA_MAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get install -y -qq rclone >/dev/null 2>&1
+          export RCLONE_CONFIG_M_TYPE=mega
+          export RCLONE_CONFIG_M_USER="$MEGA_MAIL"
+          export RCLONE_CONFIG_M_PASS="$(printf '%s' "$MEGA_PASSWORD" | rclone obscure -)"
+          mkdir -p sortie && echo test > sortie/test.txt
+          if rclone copy sortie m:tuteur-ia >/dev/null 2>&1; then
+            echo "envoi: OK"
+          else
+            echo "envoi: ECHEC"; exit 1
+          fi
