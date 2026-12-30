@@ -1,0 +1,130 @@
+name: Tuteur IA
+run-name: "${{ inputs.etape }} · ${{ inputs.chapitre }} · ${{ inputs.mode }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      etape:
+        description: "Étape (relis le script sur MEGA avant la 2)"
+        type: choice
+        options: [1-script, 2-video]
+      chapitre:
+        description: "Chapitre présent dans programme/ du dépôt privé"
+        default: maths/second-degre
+        required: true
+      mode:
+        description: "Langue de l'explication"
+        type: choice
+        options: [francais, arabe]
+      voix:
+        description: "Voix pour l'étape 2 (essai = voix robot, rapide)"
+        type: choice
+        options: [essai, chatterbox]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tuteur-${{ inputs.chapitre }}-${{ inputs.mode }}
+
+env:
+  CHAPITRE: ${{ inputs.chapitre }}
+  MODE: ${{ inputs.mode }}
+  VOIX: ${{ inputs.voix }}
+  DOSSIER: tuteur-ia/${{ inputs.chapitre }}/${{ inputs.mode }}
+
+jobs:
+  script:
+    if: inputs.etape == '1-script'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Récupérer le code privé
+        uses: actions/checkout@v7
+        with:
+          repository: tuteur-ia/private-ia
+          token: ${{ secrets.CODE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Installer
+        run: |
+          pip install -q -r requirements-script.txt
+          npm ci --prefix remotion --no-audit --no-fund
+      - name: Écrire et contrôler la leçon
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python -m tuteur.script --chapitre "$CHAPITRE" --mode "$MODE" --sortie travail
+      - name: Déposer sur MEGA
+        if: ${{ !cancelled() && hashFiles('travail/*') != '' }}
+        env:
+          MEGA_MAIL: ${{ secrets.MEGA_MAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          bash outils/mega.sh envoyer travail "$DOSSIER"
+          echo "Leçon déposée dans MEGA : \`$DOSSIER\`. Relis \`relecture.md\`, puis lance l'étape 2." >> "$GITHUB_STEP_SUMMARY"
+
+  video:
+    if: inputs.etape == '2-video'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Récupérer le code privé
+        uses: actions/checkout@v7
+        with:
+          repository: tuteur-ia/private-ia
+          token: ${{ secrets.CODE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Installer
+        run: |
+          npm ci --prefix remotion --no-audit --no-fund
+          if [ "$VOIX" = chatterbox ]; then
+            pip install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+            pip install -q -r requirements-voix.txt
+          else
+            pip install -q -r requirements-essai.txt
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq espeak-ng
+          fi
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+      - name: Récupérer la leçon validée
+        env:
+          MEGA_MAIL: ${{ secrets.MEGA_MAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          bash outils/mega.sh recevoir "$DOSSIER" travail
+          test -f travail/script.json || { echo "Aucun script sur MEGA : lance d'abord l'étape 1."; exit 1; }
+          python -m tuteur.montage --script travail/script.json --mode "$MODE" --controle-seul
+      - name: Garder le modèle de voix en cache
+        if: inputs.voix == 'chatterbox'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/huggingface
+          key: chatterbox-v3
+      - name: Produire la voix
+        run: python -m tuteur.voix --script travail/script.json --audio travail/audio --moteur "$VOIX"
+      - name: Produire la vidéo
+        run: bash outils/video.sh travail "$MODE" "$VOIX"
+      - name: Déposer sur MEGA
+        if: ${{ !cancelled() && hashFiles('travail/audio/*.wav') != '' }}
+        env:
+          MEGA_MAIL: ${{ secrets.MEGA_MAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          rm -f travail/script*.json travail/*.md travail/props.json
+          bash outils/mega.sh envoyer travail "$DOSSIER"
+          echo "Fichiers déposés dans MEGA : \`$DOSSIER\`" >> "$GITHUB_STEP_SUMMARY"
