@@ -11,7 +11,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/prive-ia
+          repository: ${{ github.repository_owner }}/private-ia
           token: ${{ secrets.CODE_TOKEN }}
           path: private
           persist-credentials: false
