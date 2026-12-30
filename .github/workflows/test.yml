@@ -29,8 +29,14 @@ jobs:
           export RCLONE_CONFIG_M_USER="$MEGA_MAIL"
           export RCLONE_CONFIG_M_PASS="$(printf '%s' "$MEGA_PASSWORD" | rclone obscure -)"
           mkdir -p sortie && echo test > sortie/test.txt
-          if rclone copy sortie m:tuteur-ia >/dev/null 2>&1; then
+          if rclone copy sortie m:tuteur-ia --retries 1 >err.log 2>&1; then
             echo "envoi: OK"
           else
-            echo "envoi: ECHEC"; exit 1
+            echo "envoi: ECHEC"
+            if grep -qiE "couldn't login|ENOENT|EKEY|multi-factor|EMFAREQUIRED" err.log; then echo "cause: connexion refusee"
+            elif grep -qiE "blocked|EBLOCKED" err.log; then echo "cause: compte bloque"
+            elif grep -qiE "402|hashcash" err.log; then echo "cause: rclone trop ancien"
+            elif grep -qiE "quota|EOVERQUOTA" err.log; then echo "cause: quota"
+            else echo "cause: autre"; fi
+            exit 1
           fi
